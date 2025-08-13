@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Petak Umput 3D</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Inter', sans-serif; background-color: #1a1a1a; color: #fff; }
+        canvas { display: block; }
+        #game-ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background-color: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+            z-index: 10;
+        }
+        #game-messages {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.8);
+            padding: 25px 40px;
+            border-radius: 15px;
+            font-size: 2em;
+            font-weight: bold;
+            text-align: center;
+            display: none; /* Hidden by default */
+            z-index: 20;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+        }
+        #instructions {
+            background-color: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 10px;
+        }
+        #instructions p {
+            margin: 5px 0;
+            font-size: 0.9em;
+        }
+        button {
+            background-color: #4CAF50; /* Green */
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            text-align: center;
+            text-decoration: none;
+            display: inline-block;
+            font-size: 16px;
+            margin: 4px 2px;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: background-color 0.3s ease, transform 0.2s ease;
+            box-shadow: 0 4px #388E3C;
+        }
+        button:hover {
+            background-color: #45a049;
+            transform: translateY(-2px);
+            box-shadow: 0 6px #388E3C;
+        }
+        button:active {
+            background-color: #3e8e41;
+            transform: translateY(2px);
+            box-shadow: 0 2px #388E3C;
+        }
+        @media (max-width: 768px) {
+            #game-ui {
+                padding: 10px;
+                font-size: 0.9em;
+            }
+            #game-messages {
+                font-size: 1.5em;
+                padding: 15px 25px;
+            }
+        }
+    </style>
+    <!-- Link to Google Fonts for Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="game-ui">
+        <div>Waktu: <span id="timer">60</span> detik</div>
+        <div>Ditemukan: <span id="foundCount">0</span> / <span id="totalHiders">0</span></div>
+        <div id="instructions">
+            <p><strong>Kontrol:</strong></p>
+            <p>Gerak: W (Maju), S (Mundur), A (Kiri), D (Kanan)</p>
+            <p>Lihat: Gerakkan Mouse</p>
+            <button id="startButton">Mulai Game</button>
+        </div>
+    </div>
+    <div id="game-messages"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Global variables for Three.js scene, camera, renderer
+        let scene, camera, renderer;
+        // Player related variables
+        let player; // This will now be a THREE.Group
+        let moveForward = false;
+        let moveBackward = false;
+        let moveLeft = false;
+        let moveRight = false;
+        const playerSpeed = 0.1;
+        // Mouse look sensitivity
+        const mouseSensitivity = 0.002;
+        // Flag to control mouse look (only when game is active)
+        let mouseLookEnabled = false;
+
+        // Hider objects and game state
+        let hiders = [];
+        let foundHidersCount = 0;
+        let totalHidersCount = 0;
+        const gameTimeLimit = 120; // Increased time limit for larger map (seconds)
+        let timeRemaining = gameTimeLimit;
+        let gameActive = false;
+        let gameInterval;
+
+        // Collidable objects array
+        let collidableObjects = [];
+        const mapBoundary = 45; // Overall map boundary
+
+        // UI elements
+        const timerElement = document.getElementById('timer');
+        const foundCountElement = document.getElementById('foundCount');
+        const totalHidersElement = document.getElementById('totalHiders');
+        const gameMessagesElement = document.getElementById('game-messages');
+        const startButton = document.getElementById('startButton');
+
+        // --- Utility Functions ---
+
+        // Function to clamp a value between a min and max
+        function clamp(value, min, max) {
+            return Math.max(min, Math.min(value, max));
+        }
+
+        // --- Game Initialization ---
+        function init() {
+            // Scene setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB); // Sky blue background
+
+            // Camera setup
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+            // Renderer setup
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5); // Soft white light
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(20, 30, 15).normalize(); // Position light higher and further
+            scene.add(directionalLight);
+
+            // Ground plane (rumput)
+            const groundGeometry = new THREE.PlaneGeometry(100, 100); // Increased ground size
+            const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x558B2F }); // Green for grass
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2; // Rotate to be flat
+            ground.position.y = -0.5; // Slightly below player
+            scene.add(ground);
+
+            // Player representation (simple capsule built from cylinder and spheres)
+            const playerBodyHeight = 1.0;
+            const playerRadius = 0.3;
+            const playerMaterial = new THREE.MeshLambertMaterial({ color: 0x0077ff });
+
+            const cylinderGeometry = new THREE.CylinderGeometry(playerRadius, playerRadius, playerBodyHeight, 16);
+            const cylinder = new THREE.Mesh(cylinderGeometry, playerMaterial);
+
+            const sphereGeometry = new THREE.SphereGeometry(playerRadius, 16, 16);
+
+            const topSphere = new THREE.Mesh(sphereGeometry, playerMaterial);
+            topSphere.position.y = playerBodyHeight / 2;
+
+            const bottomSphere = new THREE.Mesh(sphereGeometry, playerMaterial);
+            bottomSphere.position.y = -playerBodyHeight / 2;
+
+            player = new THREE.Group(); // Player is now a group
+            player.add(cylinder);
+            player.add(topSphere);
+            player.add(bottomSphere);
+            player.position.set(0, 0.8, 0); // Player group position (center of the capsule)
+            scene.add(player);
+
+            // Make camera a child of the player group for easier rotation
+            player.add(camera);
+            camera.position.set(0, 0.8, 0); // Adjust camera position relative to player group center (eye level)
+
+            // Create environment obstacles (houses and trees)
+            createEnvironment();
+
+            // Create hiders
+            createHiders();
+            totalHidersCount = hiders.length;
+            totalHidersElement.textContent = totalHidersCount;
+
+            // Event listeners
+            window.addEventListener('resize', onWindowResize, false);
+            document.addEventListener('keydown', onKeyDown, false);
+            document.addEventListener('keyup', onKeyUp, false);
+            // Mouse lock API for first-person controls
+            renderer.domElement.addEventListener('click', () => {
+                if (gameActive) { // Only lock pointer if game is active
+                    renderer.domElement.requestPointerLock();
+                }
+            });
+            document.addEventListener('pointerlockchange', onPointerLockChange, false);
+
+            startButton.addEventListener('click', startGame);
+
+            // Initial UI update
+            updateUI();
+            showMessage("Tekan 'Mulai Game' untuk memulai!", 0); // Display initial message
+        }
+
+        // Function to create a simple house with enterable space
+        function createHouse(width, depth, height, x, y, z, wallColor, roofColor) {
+            const houseGroup = new THREE.Group();
+            const wallMaterial = new THREE.MeshLambertMaterial({ color: wallColor });
+            const roofMaterial = new THREE.MeshLambertMaterial({ color: roofColor });
+
+            const wallThickness = 0.5; // Thickness of the walls
+            const doorWidth = 3; // Increased width of the door opening
+            const doorHeight = 3; // Increased height of the door opening
+
+            // Front Wall (with door opening)
+            const frontWallLeft = new THREE.Mesh(new THREE.BoxGeometry((width - doorWidth) / 2, height, wallThickness), wallMaterial);
+            frontWallLeft.position.set(-(width / 2 - (width - doorWidth) / 4), height / 2, depth / 2 - wallThickness / 2);
+            houseGroup.add(frontWallLeft);
+            collidableObjects.push(frontWallLeft);
+
+            const frontWallRight = new THREE.Mesh(new THREE.BoxGeometry((width - doorWidth) / 2, height, wallThickness), wallMaterial);
+            frontWallRight.position.set((width / 2 - (width - doorWidth) / 4), height / 2, depth / 2 - wallThickness / 2);
+            houseGroup.add(frontWallRight);
+            collidableObjects.push(frontWallRight);
+
+            const frontWallTop = new THREE.Mesh(new THREE.BoxGeometry(doorWidth, height - doorHeight, wallThickness), wallMaterial);
+            frontWallTop.position.set(0, height / 2 + (height - doorHeight) / 2, depth / 2 - wallThickness / 2); // Position above door
+            houseGroup.add(frontWallTop);
+            collidableObjects.push(frontWallTop);
+
+
+            // Back Wall
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, height, wallThickness), wallMaterial);
+            backWall.position.set(0, height / 2, -depth / 2 + wallThickness / 2);
+            houseGroup.add(backWall);
+            collidableObjects.push(backWall);
+
+            // Left Wall
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallThickness, height, depth), wallMaterial);
+            leftWall.position.set(-width / 2 + wallThickness / 2, height / 2, 0);
+            houseGroup.add(leftWall);
+            collidableObjects.push(leftWall);
+
+            // Right Wall
+            const rightWall = new THREE.Mesh(new THREE.BoxGeometry(wallThickness, height, depth), wallMaterial);
+            rightWall.position.set(width / 2 - wallThickness / 2, height / 2, 0);
+            houseGroup.add(rightWall);
+            collidableObjects.push(rightWall);
+
+            // Roof
+            const roofGeometry = new THREE.ConeGeometry(Math.max(width, depth) / 1.2, height / 2, 4);
+            const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+            roof.position.y = height + (height / 4);
+            roof.rotation.y = Math.PI / 4;
+            houseGroup.add(roof);
+            // Roof is generally not collidable for walking into house
+
+            houseGroup.position.set(x, y, z);
+            scene.add(houseGroup);
+            return houseGroup;
+        }
+
+        // Function to create a simple tree
+        function createTree(x, z, trunkHeight = 3, trunkRadius = 0.3, leavesRadius = 1.5) {
+            const treeGroup = new THREE.Group();
+
+            // Trunk
+            const trunkGeometry = new THREE.CylinderGeometry(trunkRadius, trunkRadius, trunkHeight, 8);
+            const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x8B4513 }); // Brown
+            const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+            trunk.position.y = trunkHeight / 2;
+            treeGroup.add(trunk);
+            collidableObjects.push(trunk); // Trunk is collidable
+
+            // Leaves (sphere)
+            const leavesGeometry = new THREE.SphereGeometry(leavesRadius, 16, 16);
+            const leavesMaterial = new THREE.MeshLambertMaterial({ color: 0x228B22 }); // Forest Green
+            const leaves = new THREE.Mesh(leavesGeometry, leavesMaterial);
+            leaves.position.y = trunkHeight + leavesRadius / 2; // Position leaves above trunk
+            treeGroup.add(leaves);
+
+            treeGroup.position.set(x, 0, z); // Trees are placed on the ground
+            scene.add(treeGroup);
+            return treeGroup;
+        }
+
+        function createEnvironment() {
+            // Houses (now enterable)
+            createHouse(8, 8, 4, 15, 0, 10, 0xD2B48C, 0xA0522D); // House 1
+            createHouse(7, 6, 5, -10, 0, -15, 0xADD8E6, 0x8B0000); // House 2
+            createHouse(6, 7, 3, -20, 0, 0, 0xFFD700, 0x4B0082); // House 3
+            createHouse(6, 6, 4, 5, 0, -20, 0xF5DEB3, 0xCD5C5C); // House 4
+            createHouse(7, 7, 4.5, 30, 0, 25, 0xDEB887, 0x6A5ACD); // New House 5
+            createHouse(5, 5, 3.5, -30, 0, -25, 0xBC8F8F, 0x2E8B57); // New House 6
+
+            // Trees (more of them)
+            createTree(10, 5);
+            createTree(18, 12);
+            createTree(-5, -10);
+            createTree(-12, -18);
+            createTree(0, 20);
+            createTree(-25, -5);
+            createTree(22, -10);
+            createTree(10, -15);
+            createTree(25, 18);
+            createTree(35, 10);
+            createTree(-18, 22);
+            createTree(-28, 15);
+            createTree(8, -30);
+            createTree(-10, 35);
+            createTree(30, -30);
+            createTree(-35, 5);
+        }
+
+        function createHiders() {
+            const hiderGeometry = new THREE.SphereGeometry(0.5, 32, 32);
+            const hiderMaterial = new THREE.MeshLambertMaterial({ color: 0xff0000 }); // Red for unfound
+
+            // Strategic hider positions including inside houses
+            const hiderPositions = [
+                new THREE.Vector3(15, 0.5, 9),   // Inside House 1
+                new THREE.Vector3(-10, 0.5, -13), // Inside House 2
+                new THREE.Vector3(-20, 0.5, -2),  // Inside House 3
+                new THREE.Vector3(5, 0.5, -19),  // Inside House 4
+                new THREE.Vector3(30, 0.5, 26),  // Inside New House 5
+                new THREE.Vector3(-30, 0.5, -24),// Inside New House 6
+                new THREE.Vector3(10, 0.5, 4),   // Near a tree
+                new THREE.Vector3(-4, 0.5, -9),  // Another hidden spot
+                new THREE.Vector3(1, 0.5, 18),   // Another hidden spot
+                new THREE.Vector3(-15, 0.5, 10), // Another hidden spot
+                new THREE.Vector3(20, 0.5, -5),  // Open area
+                new THREE.Vector3(-10, 0.5, 25)  // Near another tree
+            ];
+
+            hiderPositions.forEach((pos, index) => {
+                const hider = new THREE.Mesh(hiderGeometry, hiderMaterial.clone()); // Clone material for individual color change
+                hider.position.copy(pos);
+                hider.userData.isHider = true; // Custom property to identify hiders
+                hider.userData.found = false; // Track if this hider has been found
+                hider.userData.targetPosition = new THREE.Vector3(); // For hider movement
+                hider.userData.moveSpeed = 0.05 + Math.random() * 0.05; // Random speed for variety
+                hider.userData.moveTimer = 0;
+                hider.userData.moveInterval = 2 + Math.random() * 3; // Move every 2-5 seconds
+                hiders.push(hider);
+                scene.add(hider);
+            });
+        }
+
+        // --- Game Loop and Animation ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (gameActive) {
+                // Player movement logic
+                const direction = new THREE.Vector3();
+                camera.getWorldDirection(direction);
+
+                let forwardVector = new THREE.Vector3(direction.x, 0, direction.z).normalize();
+                let rightVector = new THREE.Vector3().crossVectors(forwardVector, new THREE.Vector3(0, 1, 0)).normalize();
+
+                const currentPosition = player.position.clone();
+                let newPosition = currentPosition.clone();
+
+                if (moveForward) newPosition.addScaledVector(forwardVector, playerSpeed);
+                if (moveBackward) newPosition.addScaledVector(forwardVector, -playerSpeed);
+                if (moveLeft) newPosition.addScaledVector(rightVector, -playerSpeed);
+                if (moveRight) newPosition.addScaledVector(rightVector, playerSpeed);
+
+                // --- Player Collision Detection ---
+                let collided = false;
+                const playerHeight = 1.6; // Approximate player height
+                const playerRadius = 0.3; // Approximate player radius
+
+                // Create a temporary bounding box for the proposed new position
+                let tempPlayerBox = new THREE.Box3().setFromCenterAndSize(newPosition, new THREE.Vector3(playerRadius * 2, playerHeight, playerRadius * 2));
+
+                for (const obstacle of collidableObjects) {
+                    let obstacleBox = new THREE.Box3().setFromObject(obstacle);
+                    if (tempPlayerBox.intersectsBox(obstacleBox)) {
+                        collided = true;
+                        // For a simple push-back, we can stop the movement
+                        break;
+                    }
+                }
+
+                if (!collided) {
+                    // Apply map boundary check if no collision with obstacles
+                    newPosition.x = clamp(newPosition.x, -mapBoundary, mapBoundary);
+                    newPosition.z = clamp(newPosition.z, -mapBoundary, mapBoundary);
+                    player.position.copy(newPosition);
+                } else {
+                    // If collided, try to move only along non-colliding axes (basic slide)
+                    // This is a very simple "slide" and can be improved
+                    let attemptedX = new THREE.Vector3(newPosition.x, currentPosition.y, currentPosition.z);
+                    let attemptedZ = new THREE.Vector3(currentPosition.x, currentPosition.y, newPosition.z);
+
+                    let collidedX = false;
+                    let collidedZ = false;
+
+                    let tempPlayerBoxX = new THREE.Box3().setFromCenterAndSize(attemptedX, new THREE.Vector3(playerRadius * 2, playerHeight, playerRadius * 2));
+                    let tempPlayerBoxZ = new THREE.Box3().setFromCenterAndSize(attemptedZ, new THREE.Vector3(playerRadius * 2, playerHeight, playerRadius * 2));
+
+                    for (const obstacle of collidableObjects) {
+                        let obstacleBox = new THREE.Box3().setFromObject(obstacle);
+                        if (tempPlayerBoxX.intersectsBox(obstacleBox)) collidedX = true;
+                        if (tempPlayerBoxZ.intersectsBox(obstacleBox)) collidedZ = true;
+                    }
+
+                    if (!collidedX) {
+                        player.position.x = attemptedX.x;
+                    }
+                    if (!collidedZ) {
+                        player.position.z = attemptedZ.z;
+                    }
+                }
+
+                // --- Hider Movement Logic ---
+                hiders.forEach(hider => {
+                    if (!hider.userData.found && gameActive) { // Only move if not found and game is active
+                        hider.userData.moveTimer += 1 / 60; // Increment timer (assuming 60 FPS)
+
+                        if (hider.userData.moveTimer >= hider.userData.moveInterval || hider.position.distanceTo(hider.userData.targetPosition) < 0.5) {
+                            // Time to pick a new target or arrived at target
+                            hider.userData.moveTimer = 0;
+                            hider.userData.moveInterval = 2 + Math.random() * 3; // New random interval
+
+                            let newTarget;
+                            let validTargetFound = false;
+                            let attempts = 0;
+                            const maxAttempts = 10;
+                            const hiderMoveRange = mapBoundary - 5; // Hiders stay away from absolute edge
+
+                            while (!validTargetFound && attempts < maxAttempts) {
+                                newTarget = new THREE.Vector3(
+                                    (Math.random() * 2 - 1) * hiderMoveRange,
+                                    0.5, // Hiders stay on the ground
+                                    (Math.random() * 2 - 1) * hiderMoveRange
+                                );
+
+                                // Simple check: ensure target is not clearly inside an obstacle (more robust needed for real game)
+                                let targetTooCloseToObstacle = false;
+                                for (const obstacle of collidableObjects) {
+                                    let obstacleBox = new THREE.Box3().setFromObject(obstacle);
+                                    if (obstacleBox.distanceToPoint(newTarget) < 1.5) { // If too close to any obstacle
+                                        targetTooCloseToObstacle = true;
+                                        break;
+                                    }
+                                }
+
+                                if (!targetTooCloseToObstacle) {
+                                    validTargetFound = true;
+                                }
+                                attempts++;
+                            }
+                            hider.userData.targetPosition.copy(newTarget || hider.position); // Fallback to current if no valid target found
+                        }
+
+                        // Move towards target
+                        const directionToTarget = new THREE.Vector3().subVectors(hider.userData.targetPosition, hider.position).normalize();
+                        const distanceToTarget = hider.position.distanceTo(hider.userData.targetPosition);
+
+                        if (distanceToTarget > 0.5) { // Move only if not too close to target
+                            let hiderNextPosition = hider.position.clone().addScaledVector(directionToTarget, hider.userData.moveSpeed);
+
+                            // Simple hider collision avoidance: if next step hits an obstacle, stop moving in that direction
+                            let hiderTempBox = new THREE.Box3().setFromCenterAndSize(hiderNextPosition, new THREE.Vector3(1, 1, 1)); // Approx hider size
+                            let hiderCollided = false;
+                            for (const obstacle of collidableObjects) {
+                                let obstacleBox = new THREE.Box3().setFromObject(obstacle);
+                                if (hiderTempBox.intersectsBox(obstacleBox)) {
+                                    hiderCollided = true;
+                                    break;
+                                }
+                            }
+
+                            if (!hiderCollided) {
+                                hider.position.copy(hiderNextPosition);
+                            } else {
+                                // If collided, try to pick a new random target immediately
+                                hider.userData.moveTimer = hider.userData.moveInterval; // Force new target selection
+                            }
+                        }
+                    }
+                });
+
+
+                // Collision detection for hiders (with player)
+                checkHiderCollision();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- Event Handlers ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onKeyDown(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyD': moveRight = true; break;
+            }
+        }
+
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyD': moveRight = false;
+                    // Optional: You could add a jump feature here for Spacebar
+                    // case 'Space': if (canJump) { player.position.y += 0.5; canJump = false; } break;
+                break;
+            }
+        }
+
+        function onPointerLockChange() {
+            if (document.pointerLockElement === renderer.domElement) {
+                mouseLookEnabled = true;
+                document.addEventListener('mousemove', onMouseMove, false);
+            } else {
+                mouseLookEnabled = false;
+                document.removeEventListener('mousemove', onMouseMove, false);
+            }
+        }
+
+        function onMouseMove(event) {
+            if (!mouseLookEnabled) return;
+
+            const movementX = event.movementX || event.mozMovementX || event.webkitMovementX || 0;
+            const movementY = event.movementY || event.mozMovementY || event.webkitMovementY || 0;
+
+            // Rotate the player group for horizontal movement
+            player.rotation.y -= movementX * mouseSensitivity;
+
+            // Rotate the camera (child of player group) for vertical movement
+            // Clamp vertical rotation to prevent flipping
+            camera.rotation.x += movementY * mouseSensitivity;
+            camera.rotation.x = clamp(camera.rotation.x, -Math.PI / 2 + 0.1, Math.PI / 2 - 0.1); // Limit up/down look
+        }
+
+        // --- Game Logic ---
+        function startGame() {
+            if (gameActive) return; // Prevent starting multiple times
+
+            // Reset game state
+            gameActive = true;
+            foundHidersCount = 0;
+            timeRemaining = gameTimeLimit;
+            hiders.forEach(hider => {
+                hider.userData.found = false;
+                hider.material.color.set(0xff0000); // Reset hider color to red
+            });
+            // Reset player position and rotation
+            player.position.set(0, 0.8, 0);
+            player.rotation.y = 0; // Reset player group rotation
+            camera.rotation.x = 0; // Reset camera look (relative to player group)
+
+            updateUI();
+            showMessage("Cari semua penyembunyi!", 3000); // Show instruction message
+
+            // Start timer
+            gameInterval = setInterval(() => {
+                timeRemaining--;
+                updateUI();
+                if (timeRemaining <= 0) {
+                    endGame(false); // Time's up
+                }
+            }, 1000);
+
+            // Request pointer lock immediately after starting
+            renderer.domElement.requestPointerLock();
+        }
+
+        function endGame(won) {
+            gameActive = false;
+            clearInterval(gameInterval);
+            document.exitPointerLock(); // Release mouse lock
+
+            if (won) {
+                showMessage(`Selamat! Kamu menemukan ${foundHidersCount} penyembunyi!`, 5000);
+            } else {
+                showMessage("Waktu habis! Kamu menemukan " + foundHidersCount + " dari " + totalHidersCount + " penyembunyi.", 5000);
+            }
+        }
+
+        function checkHiderCollision() {
+            // Player's bounding box is calculated from the group
+            const playerBoundingBox = new THREE.Box3().setFromObject(player);
+
+            hiders.forEach(hider => {
+                if (!hider.userData.found) {
+                    const hiderBoundingBox = new THREE.Box3().setFromObject(hider);
+
+                    // Slightly inflate player bounding box for easier collision detection
+                    const inflatedPlayerBox = playerBoundingBox.clone();
+                    inflatedPlayerBox.expandByScalar(0.1); // Adjust as needed
+
+                    if (inflatedPlayerBox.intersectsBox(hiderBoundingBox)) {
+                        hider.userData.found = true;
+                        hider.material.color.set(0x00ff00); // Change to green when found
+                        foundHidersCount++;
+                        updateUI();
+                        showMessage(`Kamu menemukan ${foundHidersCount} penyembunyi!`, 1500);
+
+                        if (foundHidersCount === totalHidersCount) {
+                            endGame(true); // All hiders found
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateUI() {
+            timerElement.textContent = timeRemaining;
+            foundCountElement.textContent = foundHidersCount;
+        }
+
+        function showMessage(message, duration = 2000) {
+            gameMessagesElement.textContent = message;
+            gameMessagesElement.style.display = 'block';
+            if (duration > 0) {
+                setTimeout(() => {
+                    gameMessagesElement.style.display = 'none';
+                }, duration);
+            }
+        }
+
+        // --- Initialize the game on window load ---
+        window.onload = function () {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>
